@@ -67,6 +67,12 @@ _STORED_FILES_DDL = (
     "name VARCHAR(512) PRIMARY KEY, content BYTEA NOT NULL, "
     "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
 )
+# Same file uploaded again under another name: keep one copy, the other name points to it.
+_STORED_FILES_EXTRA_DDL = (
+    "ALTER TABLE stored_files ADD COLUMN IF NOT EXISTS md5 VARCHAR(32)",
+    "ALTER TABLE stored_files ADD COLUMN IF NOT EXISTS same_as VARCHAR(512)",
+    "CREATE INDEX IF NOT EXISTS ix_stored_files_md5 ON stored_files (md5)",
+)
 
 
 async def ensure_file_table() -> None:
@@ -77,6 +83,8 @@ async def ensure_file_table() -> None:
     try:
         async with engine.begin() as conn:
             await conn.execute(text(_STORED_FILES_DDL))
+            for stmt in _STORED_FILES_EXTRA_DDL:
+                await conn.execute(text(stmt))
     except Exception as exc:  # noqa: BLE001
         print(f"stored_files table check failed: {exc}")
 
@@ -86,13 +94,32 @@ async def persist_file(name: str, content: bytes) -> None:
 
     from app.core.database import engine
 
+    import hashlib
+
+    digest = hashlib.md5(content).hexdigest()  # noqa: S324 - de-duplication key, not security
     try:
         async with engine.begin() as conn:
-            await conn.execute(text(_STORED_FILES_DDL))
-            await conn.execute(
-                text("INSERT INTO stored_files (name, content) VALUES (:n, :c) ON CONFLICT (name) DO NOTHING"),
-                {"n": name, "c": content},
-            )
+            same = (
+                await conn.execute(
+                    text("SELECT name FROM stored_files WHERE md5 = :h AND same_as IS NULL LIMIT 1"), {"h": digest}
+                )
+            ).scalar()
+            if same:
+                await conn.execute(
+                    text(
+                        "INSERT INTO stored_files (name, content, md5, same_as) VALUES (:n, ''::bytea, :h, :s) "
+                        "ON CONFLICT (name) DO NOTHING"
+                    ),
+                    {"n": name, "h": digest, "s": same},
+                )
+            else:
+                await conn.execute(
+                    text(
+                        "INSERT INTO stored_files (name, content, md5) VALUES (:n, :c, :h) "
+                        "ON CONFLICT (name) DO NOTHING"
+                    ),
+                    {"n": name, "c": content, "h": digest},
+                )
     except Exception as exc:  # noqa: BLE001
         print(f"Could not keep a database copy of {name}: {exc}")
 
@@ -104,9 +131,16 @@ async def load_file(name: str) -> bytes | None:
 
     try:
         async with engine.connect() as conn:
-            return (
-                await conn.execute(text("SELECT content FROM stored_files WHERE name = :n"), {"n": name})
-            ).scalar()
+            row = (
+                await conn.execute(text("SELECT content, same_as FROM stored_files WHERE name = :n"), {"n": name})
+            ).first()
+            if row is None:
+                return None
+            if row[1]:
+                return (
+                    await conn.execute(text("SELECT content FROM stored_files WHERE name = :n"), {"n": row[1]})
+                ).scalar()
+            return row[0]
     except Exception:  # noqa: BLE001
         return None
 

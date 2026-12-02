@@ -30,15 +30,24 @@ async def _record_login(
     request: Request | None,
     mfa_used: bool = False,
 ) -> None:
-    db.add(
-        LoginHistory(
-            user_id=user_id,
-            success=success,
-            ip_address=request.client.host if request and request.client else None,
-            user_agent=(request.headers.get("user-agent")[:250] if request and request.headers.get("user-agent") else None),
-            mfa_used=mfa_used,
-        )
-    )
+    """Login history is a record only: if it cannot be written (e.g. database full), sign-in still works."""
+    from app.core.database import AsyncSessionLocal
+
+    # Own session: a failed write must not roll back (and expire) the caller's user object.
+    try:
+        async with AsyncSessionLocal() as log_db:
+            log_db.add(
+                LoginHistory(
+                    user_id=user_id,
+                    success=success,
+                    ip_address=request.client.host if request and request.client else None,
+                    user_agent=(request.headers.get("user-agent")[:250] if request and request.headers.get("user-agent") else None),
+                    mfa_used=mfa_used,
+                )
+            )
+            await log_db.commit()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Could not record login history: {exc}")
 
 
 @router.post("/login", response_model=Token)
