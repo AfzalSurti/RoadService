@@ -1,6 +1,6 @@
 const API_URL = (
   process.env.EXPO_PUBLIC_API_URL ||
-  "https://roadservice.onrender.com"
+  "https://invit.geoapp.in"
 ).replace(/\/$/, "");
 
 export type TokenResponse = {
