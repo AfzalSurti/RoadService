@@ -104,6 +104,10 @@ BILL_COLUMNS_DDL = (
     "CREATE INDEX IF NOT EXISTS ix_quantity_entries_vendor_id ON quantity_entries (vendor_id)",
     # RFI: PDF attachment and agency (vendor) name.
     "ALTER TABLE site_rfis ADD COLUMN IF NOT EXISTS attachment_path VARCHAR(512)",
+    # Work type renamed: "ATMS & TMS Work Related" -> "Toll Plaza Related Work".
+    "UPDATE vendors SET type_of_work = 'Toll Plaza Related Work' WHERE type_of_work = 'ATMS & TMS Work Related'",
+    # MIS report: toll plaza instead of vendor.
+    "ALTER TABLE monthly_progress_reports ADD COLUMN IF NOT EXISTS toll_plaza VARCHAR(255)",
     # Billing: files attached to comments / GMC and NHIPMPL reviews.
     "ALTER TABLE invoice_activities ADD COLUMN IF NOT EXISTS attachments TEXT",
     "ALTER TABLE site_rfis ADD COLUMN IF NOT EXISTS agency_name VARCHAR(255)",

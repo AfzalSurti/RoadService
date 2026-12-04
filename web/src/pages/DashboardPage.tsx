@@ -4,9 +4,6 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -14,7 +11,6 @@ import {
 } from "recharts";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { StatusBadge, formatLabel } from "../components/StatusBadge";
 import { PackageWorks } from "../components/PackageWorks";
 import {
   projectImageUrl,
@@ -26,15 +22,6 @@ import {
   withProjectQuery,
 } from "../lib/projectScope";
 import type { DashboardStats, Project, ProjectRateSummary, Vendor } from "../types";
-
-const COLORS: Record<string, string> = {
-  open: "#e11d48",
-  in_progress: "#f59e0b",
-  completed: "#3b82f6",
-  verification_pending: "#8b5cf6",
-  under_review: "#ea580c",
-  closed: "#16a34a",
-};
 
 const PREVIEW_COUNT = 3;
 
@@ -141,16 +128,6 @@ export function DashboardPage() {
       .then(setStats)
       .catch((e: Error) => setError(e.message));
   }, [token, selectedId, vendorContractorId]);
-
-  const pieData = useMemo(
-    () =>
-      Object.entries(stats?.by_status || {}).map(([name, value]) => ({
-        name: formatLabel(name),
-        key: name,
-        value,
-      })),
-    [stats]
-  );
 
   const barData = useMemo(
     () =>
@@ -581,36 +558,7 @@ export function DashboardPage() {
               </section>
 
               <section className="charts">
-                <div className="panel">
-                  <h2>
-                    Issue status · {projectShortName(selected)}
-                    {selectedVendor && vendorContractorId ? ` · ${selectedVendor.name}` : ""}
-                  </h2>
-                  <div style={{ height: 260 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={pieData}
-                          dataKey="value"
-                          nameKey="name"
-                          innerRadius={55}
-                          outerRadius={90}
-                        >
-                          {pieData.map((entry) => (
-                            <Cell key={entry.key} fill={COLORS[entry.key] || "#0f4c81"} />
-                          ))}
-                        </Pie>
-                        <Tooltip />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                  <div className="legend" style={{ marginTop: 8 }}>
-                    {pieData.map((d) => (
-                      <StatusBadge key={d.key} status={d.key} />
-                    ))}
-                  </div>
-                </div>
-                <div className="panel">
+                <div className="panel" style={{ gridColumn: "1 / -1" }}>
                   <h2>
                     Contractor performance · {projectShortName(selected)}
                     {selectedVendor && vendorContractorId ? ` · ${selectedVendor.name}` : ""}

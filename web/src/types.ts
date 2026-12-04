@@ -358,6 +358,7 @@ export type Vendor = {
 };
 
 export type MprReport = {
+  toll_plaza?: string | null;
   id: number;
   project_id: number;
   vendor_id: number | null;

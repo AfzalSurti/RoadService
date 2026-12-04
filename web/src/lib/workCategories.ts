@@ -5,7 +5,7 @@ export const WORK_CATEGORIES = [
   { key: "schedule_b", label: "Schedule B Works" },
   { key: "routine_maintenance", label: "Routine Maintenance Work" },
   { key: "item_wise_civil", label: "Particular Item Wise Civil Works" },
-  { key: "atms_tms", label: "ATMS & TMS Work Related" },
+  { key: "atms_tms", label: "Toll Plaza Related Work" },
 ] as const;
 
 export type WorkCategoryKey = (typeof WORK_CATEGORIES)[number]["key"];

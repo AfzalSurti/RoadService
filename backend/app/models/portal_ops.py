@@ -315,6 +315,7 @@ class MonthlyProgressReport(Base):
     vendor_id: Mapped[int | None] = mapped_column(ForeignKey("vendors.id", ondelete="SET NULL"), nullable=True)
     folder_id: Mapped[int | None] = mapped_column(ForeignKey("document_folders.id", ondelete="SET NULL"), nullable=True)
     package_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    toll_plaza: Mapped[str | None] = mapped_column(String(255), nullable=True)
     report_month: Mapped[date] = mapped_column(Date, nullable=False)
     physical_progress: Mapped[str | None] = mapped_column(Text, nullable=True)
     financial_progress: Mapped[str | None] = mapped_column(Text, nullable=True)

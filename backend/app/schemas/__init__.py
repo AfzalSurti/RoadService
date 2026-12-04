@@ -615,6 +615,7 @@ class MprOut(BaseModel):
     vendor_id: int | None
     folder_id: int | None
     package_name: str
+    toll_plaza: str | None = None
     report_month: date
     physical_progress: str | None
     financial_progress: str | None

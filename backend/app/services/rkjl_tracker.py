@@ -19,7 +19,7 @@ def _d(v):
 def _category(scope: str) -> str:
     s = scope.lower()
     if any(k in s for k in ("light", "atms", "tms", "cctv", "toll", "electr", "camera", "vms")):
-        return "ATMS & TMS Work Related"
+        return "Toll Plaza Related Work"
     if any(k in s for k in ("routine", "maintenance", "cleaning", "housekeeping", "plantation")):
         return "Routine Maintenance Work"
     if "improvement" in s or "schedule" in s:

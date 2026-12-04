@@ -771,6 +771,7 @@ async def create_mpr(
     project_id: Annotated[int, Form()],
     report_month: Annotated[str, Form()],
     vendor_id: Annotated[int | None, Form()] = None,
+    toll_plaza: Annotated[str | None, Form()] = None,
     physical_progress: Annotated[str | None, Form()] = None,
     financial_progress: Annotated[str | None, Form()] = None,
     rating_performance: Annotated[str | None, Form()] = None,
@@ -802,6 +803,7 @@ async def create_mpr(
     row = MonthlyProgressReport(
         project_id=project_id,
         vendor_id=vendor_id,
+        toll_plaza=(toll_plaza or "").strip() or None,
         folder_id=folder_id,
         package_name=package_name.strip() or project.name,
         report_month=month,
@@ -1083,12 +1085,13 @@ async def import_vendor_tracker(
 
 
 MIS_COLUMNS = [
-    "Date", "Package", "Vendor", "Physical Progress", "Financial Progress", "Rating / Performance",
+    "Date", "Package", "Toll Plaza", "Physical Progress", "Financial Progress", "Rating / Performance",
     "Timely Execution", "Pending Activity", "Critical Observation", "Remarks",
 ]
 _MIS_FIELDS = {
     "date": ("date", "report date", "day"),
     "package": ("package", "project", "project / package"),
+    "toll_plaza": ("toll plaza", "plaza", "toll plaza name"),
     "vendor": ("vendor", "agency", "contractor"),
     "physical_progress": ("physical progress", "physical", "physical %"),
     "financial_progress": ("financial progress", "financial", "financial %"),
@@ -1215,6 +1218,7 @@ async def import_mis(
             if not day or not proj:
                 errors.append(f"{ws.title} row {n}: " + ("date missing / invalid" if not day else "package not found"))
                 continue
+            plaza = get("toll_plaza").strip() or None
             vname = norm(get("vendor"))
             vendor = next((v for v in vendors if vname and v.project_id == proj.id and norm(v.name) == vname), None) \
                 or next((v for v in vendors if vname and norm(v.name) == vname), None)
@@ -1226,7 +1230,8 @@ async def import_mis(
                     select(MonthlyProgressReport).where(
                         MonthlyProgressReport.project_id == proj.id,
                         MonthlyProgressReport.report_month == day,
-                        (MonthlyProgressReport.vendor_id == vendor.id) if vendor
+                        (MonthlyProgressReport.toll_plaza == plaza) if plaza
+                        else (MonthlyProgressReport.vendor_id == vendor.id) if vendor
                         else MonthlyProgressReport.vendor_id.is_(None),
                     )
                 )
@@ -1237,7 +1242,7 @@ async def import_mis(
                 updated += 1
             else:
                 db.add(MonthlyProgressReport(
-                    project_id=proj.id, vendor_id=vendor.id if vendor else None,
+                    project_id=proj.id, vendor_id=vendor.id if vendor else None, toll_plaza=plaza,
                     folder_id=await _find_mpr_leaf(db, proj.id), package_name=proj.name, report_month=day,
                     submitted_by_id=user.id, **data,
                 ))

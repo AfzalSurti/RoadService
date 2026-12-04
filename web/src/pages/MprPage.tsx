@@ -10,6 +10,7 @@ const empty = {
   package_name: "",
   project_id: "",
   vendor_id: "",
+  toll_plaza: "",
   report_month: new Date().toISOString().slice(0, 10),
   physical_progress: "",
   financial_progress: "",
@@ -100,11 +101,12 @@ export function MprPage() {
     [projects]
   );
 
-  const linkedVendors = useMemo(() => {
+  // Toll plazas of the chosen package (MIS reports are filed per toll plaza).
+  const [plazas, setPlazas] = useState<{ id: number; name: string; project_id: number | null }[]>([]);
+  const packagePlazas = useMemo(() => {
     const pid = form.project_id ? Number(form.project_id) : null;
-    if (!pid) return vendors;
-    return vendors.filter((v) => !v.project_id || v.project_id === pid);
-  }, [vendors, form.project_id]);
+    return plazas.filter((p) => !pid || p.project_id == null || p.project_id === pid);
+  }, [plazas, form.project_id]);
 
   const load = async () => {
     if (!token) return;
@@ -113,6 +115,10 @@ export function MprPage() {
         api.projects(token).catch(() => [] as Project[]),
         api.vendors(token).catch(() => [] as Vendor[]),
       ]);
+      api
+        .nhitGet<{ id: number; name: string; project_id: number | null }[]>(token, "/toll/plazas")
+        .then((rows) => setPlazas([...rows].sort((a, b) => a.name.localeCompare(b.name))))
+        .catch(() => setPlazas([]));
       setProjects(p);
       setVendors(v);
       if (!form.project_id) {
@@ -184,6 +190,7 @@ export function MprPage() {
       fd.append("project_id", form.project_id);
       fd.append("report_month", form.report_month);
       if (form.vendor_id) fd.append("vendor_id", form.vendor_id);
+      if (form.toll_plaza) fd.append("toll_plaza", form.toll_plaza);
       if (form.physical_progress.trim()) fd.append("physical_progress", form.physical_progress.trim());
       if (form.financial_progress.trim()) fd.append("financial_progress", form.financial_progress.trim());
       if (form.pending_activity.trim()) fd.append("pending_activity", form.pending_activity.trim());
@@ -306,16 +313,15 @@ export function MprPage() {
               />
             </label>
             <label className="span-2">
-              Vendor / Agency (interlinked)
+              Toll Plaza
               <select
-                value={form.vendor_id}
-                onChange={(e) => setForm({ ...form, vendor_id: e.target.value })}
+                value={form.toll_plaza}
+                onChange={(e) => setForm({ ...form, toll_plaza: e.target.value })}
               >
-                <option value="">Select vendor</option>
-                {linkedVendors.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                    {v.type_of_work ? ` · ${v.type_of_work}` : ""}
+                <option value="">Select toll plaza</option>
+                {packagePlazas.map((p) => (
+                  <option key={p.id} value={p.name}>
+                    {p.name}
                   </option>
                 ))}
               </select>
@@ -396,10 +402,10 @@ export function MprPage() {
               className="btn ghost"
               onClick={() => {
                 const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-                const head = ["Date", "Package", "Vendor", "Physical Progress", "Financial Progress", "Rating / Performance",
+                const head = ["Date", "Package", "Toll Plaza", "Physical Progress", "Financial Progress", "Rating / Performance",
                   "Timely Execution", "Pending Activity", "Critical Observation", "Remarks", "Status"];
                 const lines = [head.map(cell).join(","), ...rows.map((r) => [
-                  fmtDay(r.report_month), r.package_name, allVendors.find((v) => v.id === r.vendor_id)?.name || "",
+                  fmtDay(r.report_month), r.package_name, r.toll_plaza || allVendors.find((v) => v.id === r.vendor_id)?.name || "",
                   r.physical_progress, r.financial_progress, r.rating_performance, r.timely_execution,
                   r.pending_activity, r.critical_observation, r.last_remarks, r.review_status,
                 ].map(cell).join(","))];
@@ -481,7 +487,7 @@ export function MprPage() {
             <tr>
               <th>Package</th>
               <th>Date</th>
-              <th>Vendor</th>
+              <th>Toll Plaza</th>
               <th>Physical</th>
               <th>Financial</th>
               <th>PDF</th>
@@ -495,8 +501,7 @@ export function MprPage() {
                 <td>{r.package_name}</td>
                 <td>{fmtDay(r.report_month)}</td>
                 <td>
-                  {vendors.find((v) => v.id === r.vendor_id)?.name ||
-                    (r.vendor_id ? `#${r.vendor_id}` : "—")}
+                  {r.toll_plaza || vendors.find((v) => v.id === r.vendor_id)?.name || "—"}
                 </td>
                 <td>{r.physical_progress || "—"}</td>
                 <td>{r.financial_progress || "—"}</td>
