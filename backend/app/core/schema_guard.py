@@ -104,6 +104,8 @@ BILL_COLUMNS_DDL = (
     "CREATE INDEX IF NOT EXISTS ix_quantity_entries_vendor_id ON quantity_entries (vendor_id)",
     # RFI: PDF attachment and agency (vendor) name.
     "ALTER TABLE site_rfis ADD COLUMN IF NOT EXISTS attachment_path VARCHAR(512)",
+    # Billing: files attached to comments / GMC and NHIPMPL reviews.
+    "ALTER TABLE invoice_activities ADD COLUMN IF NOT EXISTS attachments TEXT",
     "ALTER TABLE site_rfis ADD COLUMN IF NOT EXISTS agency_name VARCHAR(255)",
 )
 

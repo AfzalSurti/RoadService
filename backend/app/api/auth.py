@@ -144,3 +144,108 @@ async def change_password(
                       detail="Changed own password")
     await db.commit()
     return {"ok": True}
+
+
+# ---- Forgot password -------------------------------------------------------------------------
+# The emailed link carries a signed token (30 minutes). It holds a fingerprint of the current
+# password hash, so it stops working once the password has been changed (single use).
+# It uses "rst" instead of "sub", so it can never be used as a sign-in token.
+
+_RESET_MINUTES = 30
+_last_reset_mail: dict[str, float] = {}
+
+
+def _pw_fingerprint(user: User) -> str:
+    import hashlib
+
+    return hashlib.sha256(user.hashed_password.encode()).hexdigest()[:16]
+
+
+class ForgotPasswordBody(BaseModel):
+    email: str
+
+
+class ResetPasswordBody(BaseModel):
+    token: str
+    new_password: str
+
+
+@router.post("/forgot-password")
+async def forgot_password(body: ForgotPasswordBody, db: Annotated[AsyncSession, Depends(get_db)]):
+    """Email a reset link. Always answers the same way, so it does not reveal which emails exist."""
+    import time
+    from datetime import datetime, timedelta, timezone
+    from html import escape
+
+    from jose import jwt
+
+    from app.core.config import settings
+    from app.services.mailer import mail_enabled, send_mail
+
+    if not mail_enabled():
+        raise HTTPException(status_code=503, detail="Password reset by email is not set up on this server")
+    email = body.email.strip().lower()
+    answer = {"ok": True, "detail": "If this email has an account, a reset link has been sent to it."}
+    now = time.time()
+    if now - _last_reset_mail.get(email, 0) < 60:
+        return answer
+    user = (await db.execute(select(User).where(User.email.ilike(email)))).scalar_one_or_none()
+    if not user or not user.is_active:
+        return answer
+    _last_reset_mail[email] = now
+    token = jwt.encode(
+        {
+            "rst": str(user.id),
+            "fp": _pw_fingerprint(user),
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=_RESET_MINUTES),
+        },
+        settings.secret_key,
+        algorithm=settings.algorithm,
+    )
+    link = f"{settings.app_url.rstrip('/')}/reset-password?token={token}"
+    name = user.full_name or "there"
+    text = (
+        f"Hello {name},\n\nWe received a request to reset your RoadService password.\n"
+        f"Open this link to choose a new password (valid for {_RESET_MINUTES} minutes):\n\n{link}\n\n"
+        "If you did not ask for this, ignore this email; your password stays the same.\n"
+    )
+    html = (
+        f"<p>Hello {escape(name)},</p><p>We received a request to reset your RoadService password.</p>"
+        f'<p><a href="{escape(link)}" style="background:#0f6cbd;color:#fff;padding:10px 18px;'
+        f'border-radius:6px;text-decoration:none;display:inline-block">Choose a new password</a></p>'
+        f"<p>The link is valid for {_RESET_MINUTES} minutes. If you did not ask for this, ignore this email; "
+        "your password stays the same.</p>"
+    )
+    await send_mail(user.email, "Reset your RoadService password", text, html)
+    await write_audit(db, actor_id=user.id, action="password_reset_requested", entity_type="user",
+                      entity_id=str(user.id), detail="Reset link emailed")
+    await db.commit()
+    return answer
+
+
+@router.post("/reset-password")
+async def reset_password(body: ResetPasswordBody, db: Annotated[AsyncSession, Depends(get_db)]):
+    from jose import JWTError, jwt
+
+    from app.core.config import settings
+
+    invalid = HTTPException(status_code=400, detail="This reset link is invalid or has expired. Ask for a new one.")
+    try:
+        payload = jwt.decode(body.token, settings.secret_key, algorithms=[settings.algorithm])
+    except JWTError as exc:
+        raise invalid from exc
+    uid = payload.get("rst")
+    if not uid:
+        raise invalid
+    user = (await db.execute(select(User).where(User.id == int(uid)))).scalar_one_or_none()
+    if not user or not user.is_active or payload.get("fp") != _pw_fingerprint(user):
+        raise invalid
+    problem = password_problem(body.new_password)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    user.hashed_password = hash_password(body.new_password)
+    db.add(user)
+    await write_audit(db, actor_id=user.id, action="password_reset", entity_type="user", entity_id=str(user.id),
+                      detail="Password reset from emailed link")
+    await db.commit()
+    return {"ok": True}

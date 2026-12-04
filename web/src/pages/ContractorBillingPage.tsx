@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, mediaUrl } from "../api";
 import { useAuth } from "../auth";
 import { formatLabel } from "../components/StatusBadge";
+import { InvoiceThread, ReviewAttachments } from "../components/InvoiceThread";
 import type { Invoice, Project, Vendor } from "../types";
 import { usePackageScope } from "../lib/projectScope";
 
@@ -59,6 +60,9 @@ export function ContractorBillingPage() {
   const canEdit = (role === "contractor" || role === "admin") && !isReadonly;
   const isGmc = role === "admin";
   const canReview = role === "admin" && !isReadonly;
+  // NHIPMPL acts on bills the GMC MIS Expert has forwarded (approve / not approve / clarification).
+  const canNhipmplReview = role === "government";
+  const canComment = role === "government" || role === "contractor" || (role === "admin" && !isReadonly);
 
   const [allProjects, setProjects] = useState<Project[]>([]);
   const [allInvoices, setInvoices] = useState<Invoice[]>([]);
@@ -96,6 +100,11 @@ export function ContractorBillingPage() {
 
   const [reviewInv, setReviewInv] = useState<Invoice | null>(null);
   const [reviewRemark, setReviewRemark] = useState("");
+  const [reviewFiles, setReviewFiles] = useState<File[]>([]);
+  const [govInv, setGovInv] = useState<Invoice | null>(null);
+  const [govRemark, setGovRemark] = useState("");
+  const [govAmount, setGovAmount] = useState("");
+  const [govFiles, setGovFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<Invoice | null>(null);
   const [viewMode, setViewMode] = useState<"submission" | "activity">("submission");
 
@@ -217,7 +226,7 @@ export function ContractorBillingPage() {
     setError(null);
     setMsg(null);
     try {
-      await api.gmcReviewInvoice(token, reviewInv.id, status, reviewRemark.trim());
+      await api.gmcReviewInvoice(token, reviewInv.id, status, reviewRemark.trim(), reviewFiles);
       setMsg(
         status === "approved"
           ? `Invoice ${reviewInv.transaction_id} approved and forwarded to NHIPMPL.`
@@ -225,6 +234,36 @@ export function ContractorBillingPage() {
       );
       setReviewInv(null);
       setReviewRemark("");
+      setReviewFiles([]);
+      await load();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Review failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitGovReview = async (status: "approved" | "not_approved" | "clarification") => {
+    if (!token || !canNhipmplReview || !govInv) return;
+    if (status !== "approved" && !govRemark.trim()) {
+      setError("Write a remark for the contractor and GMC.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      const amt = govAmount.trim() ? Number(govAmount) : undefined;
+      await api.nhipmplReviewInvoice(token, govInv.id, status, govRemark.trim(), govFiles, amt);
+      setMsg(
+        `Invoice ${govInv.transaction_id}: ${
+          status === "approved" ? "approved by NHIPMPL" : status === "clarification" ? "clarification sought" : "not approved"
+        }.`
+      );
+      setGovInv(null);
+      setGovRemark("");
+      setGovAmount("");
+      setGovFiles([]);
       await load();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Review failed");
@@ -432,6 +471,20 @@ export function ContractorBillingPage() {
                           onClick={() => {
                             setReviewInv(inv);
                             setReviewRemark(inv.gmc_remark || "");
+                            setReviewFiles([]);
+                          }}
+                        >
+                          Review
+                        </button>
+                      ) : canNhipmplReview && gmc === "approved" && !["approved", "rejected", "withdrawn"].includes(inv.status) ? (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            setGovInv(inv);
+                            setGovRemark("");
+                            setGovAmount("");
+                            setGovFiles([]);
                           }}
                         >
                           Review
@@ -653,6 +706,15 @@ export function ContractorBillingPage() {
               {!selected.activities?.length ? <li className="muted">No activity yet.</li> : null}
             </ul>
           )}
+          <InvoiceThread
+            invoice={selected}
+            token={token}
+            canComment={canComment}
+            onUpdated={(inv) => {
+              setSelected(inv);
+              void load();
+            }}
+          />
         </section>
       ) : null}
 
@@ -855,6 +917,7 @@ export function ContractorBillingPage() {
                 style={{ minHeight: 120, width: "100%" }}
               />
             </label>
+            <ReviewAttachments files={reviewFiles} onChange={setReviewFiles} />
             <div className="btn-row" style={{ marginTop: "1rem" }}>
               <button className="btn" type="button" disabled={busy} onClick={() => void submitReview("approved")}>
                 {busy ? "Saving…" : "Approve & forward to NHIPMPL"}
@@ -865,6 +928,93 @@ export function ContractorBillingPage() {
                 disabled={busy}
                 onClick={() => void submitReview("not_approved")}
               >
+                Not approve
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {govInv && canNhipmplReview ? (
+        <div className="modal-backdrop" onClick={() => setGovInv(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 680 }}>
+            <div className="panel-head-row">
+              <h2>NHIPMPL review — {govInv.transaction_id}</h2>
+              <button type="button" className="btn ghost" onClick={() => setGovInv(null)}>
+                Back
+              </button>
+            </div>
+            <div className="detail-grid">
+              <div>
+                <strong>Contractor</strong>
+                <div>{govInv.contractor_name || "—"}</div>
+              </div>
+              <div>
+                <strong>Project</strong>
+                <div>{projectName(govInv.project_id)}</div>
+              </div>
+              <div>
+                <strong>Invoice No.</strong>
+                <div>{govInv.invoice_no}</div>
+              </div>
+              <div>
+                <strong>Invoice Amount</strong>
+                <div>₹ {money(govInv.this_bill_amount ?? govInv.amount)}</div>
+              </div>
+              <div>
+                <strong>GMC remark</strong>
+                <div>{govInv.gmc_remark || "—"}</div>
+              </div>
+              <div>
+                <strong>Invoice PDF</strong>
+                <div>
+                  {govInv.invoice_pdf_path ? (
+                    <a href={mediaUrl(govInv.invoice_pdf_path)} target="_blank" rel="noreferrer">
+                      Open PDF
+                    </a>
+                  ) : (
+                    "—"
+                  )}
+                </div>
+              </div>
+            </div>
+            {(govInv.activities || []).some((a) => a.attachments?.length) ? (
+              <div style={{ marginTop: "0.75rem" }}>
+                <strong>Attachments from GMC / contractor</strong>
+                <ul className="invoice-docs">
+                  {(govInv.activities || []).flatMap((a) =>
+                    (a.attachments || []).map((f, i) => (
+                      <li key={`${a.id}-${i}`}>
+                        <a href={mediaUrl(f.path)} target="_blank" rel="noreferrer">
+                          📎 {f.name} — {a.actor_role}
+                        </a>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </div>
+            ) : null}
+            <label style={{ display: "block", marginTop: "1rem" }}>
+              Recommended amount by NHIPMPL (₹, optional)
+              <input type="number" step="0.01" min="0" value={govAmount} onChange={(e) => setGovAmount(e.target.value)} />
+            </label>
+            <label style={{ display: "block", marginTop: "0.75rem" }}>
+              Remark
+              <textarea
+                value={govRemark}
+                onChange={(e) => setGovRemark(e.target.value)}
+                placeholder="NHIPMPL remark (shown to contractor and GMC)"
+                style={{ minHeight: 110, width: "100%" }}
+              />
+            </label>
+            <ReviewAttachments files={govFiles} onChange={setGovFiles} />
+            <div className="btn-row" style={{ marginTop: "1rem" }}>
+              <button className="btn" type="button" disabled={busy} onClick={() => void submitGovReview("approved")}>
+                {busy ? "Saving…" : "Approve"}
+              </button>
+              <button className="btn ghost" type="button" disabled={busy} onClick={() => void submitGovReview("clarification")}>
+                Seek clarification
+              </button>
+              <button className="btn danger" type="button" disabled={busy} onClick={() => void submitGovReview("not_approved")}>
                 Not approve
               </button>
             </div>

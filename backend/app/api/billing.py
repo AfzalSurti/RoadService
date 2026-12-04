@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Annotated
@@ -5,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from app.core.database import get_db
 from app.core.security import get_current_user, require_roles
@@ -110,10 +111,27 @@ def _out(inv: Invoice) -> InvoiceOut:
                 action=a.action,
                 note=a.note,
                 created_at=a.created_at,
+                actor_name=a.__dict__["actor"].full_name if a.__dict__.get("actor") else None,
+                actor_role=_role_label(a.__dict__["actor"]) if a.__dict__.get("actor") else None,
+                attachments=_attachments(a),
             )
             for a in (inv.activities or [])
         ],
     )
+
+
+# Deferred on the model: load them, or the invoice / recommendation PDFs never reach the screen.
+_FULL_INVOICE = (
+    undefer(Invoice.this_bill_amount),
+    undefer(Invoice.cumulative_amount),
+    undefer(Invoice.contract_amount_cr),
+    undefer(Invoice.invoice_pdf_path),
+    undefer(Invoice.final_bill_pdf_path),
+    undefer(Invoice.diary_note),
+    undefer(Invoice.diary_signature),
+    undefer(Invoice.correspondence_path),
+    selectinload(Invoice.activities).selectinload(InvoiceActivity.actor),
+)
 
 
 async def _load(db: AsyncSession, invoice_id: int) -> Invoice:
@@ -121,7 +139,7 @@ async def _load(db: AsyncSession, invoice_id: int) -> Invoice:
         await db.execute(
             select(Invoice)
             .where(Invoice.id == invoice_id)
-            .options(selectinload(Invoice.activities))
+            .options(*_FULL_INVOICE)
         )
     ).scalar_one_or_none()
     if not inv:
@@ -129,13 +147,40 @@ async def _load(db: AsyncSession, invoice_id: int) -> Invoice:
     return inv
 
 
-async def _add_activity(db: AsyncSession, invoice: Invoice, user: User, action: str, note: str | None) -> None:
+def _role_label(u: User) -> str:
+    role = u.role.value if hasattr(u.role, "value") else str(u.role)
+    return {"admin": "GMC MIS Expert", "government": "NHIPMPL", "contractor": "Contractor"}.get(role, role)
+
+
+def _attachments(a: InvoiceActivity) -> list[dict]:
+    raw = a.__dict__.get("attachments")
+    if not raw:
+        return []
+    try:
+        return [x for x in json.loads(raw) if isinstance(x, dict) and x.get("path")]
+    except ValueError:
+        return []
+
+
+async def _save_attachments(files: list[UploadFile] | None, prefix: str) -> list[dict]:
+    saved = []
+    for f in files or []:
+        if f and f.filename:
+            saved.append({"path": await save_upload(f, prefix), "name": f.filename[:200]})
+    return saved
+
+
+async def _add_activity(
+    db: AsyncSession, invoice: Invoice, user: User, action: str, note: str | None,
+    attachments: list[dict] | None = None,
+) -> None:
     db.add(
         InvoiceActivity(
             invoice_id=invoice.id,
             actor_id=user.id,
             action=action,
             note=note,
+            attachments=json.dumps(attachments) if attachments else None,
         )
     )
 
@@ -148,7 +193,7 @@ async def list_invoices(
 ):
     # Admin + NHIPMPL + contractor share the same billing register (interlinked)
     try:
-        stmt = select(Invoice).options(selectinload(Invoice.activities)).order_by(Invoice.id.desc())
+        stmt = select(Invoice).options(*_FULL_INVOICE).order_by(Invoice.id.desc())
         if project_id is not None:
             stmt = stmt.where(Invoice.project_id == project_id)
         if user.role == UserRole.CONTRACTOR:
@@ -689,6 +734,7 @@ async def gmc_review_invoice(
     user: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
     status: Annotated[str, Form()],
     remark: Annotated[str | None, Form()] = None,
+    files: list[UploadFile] | None = File(None),
 ):
     """GMC MIS Expert approves / rejects a contractor invoice before it reaches NHIPMPL."""
     decision = (status or "").strip().lower()
@@ -707,6 +753,7 @@ async def gmc_review_invoice(
         db, inv, user,
         "gmc_approved" if decision == "approved" else "gmc_not_approved",
         inv.gmc_remark or "",
+        await _save_attachments(files, f"invoice_{inv.id}_gmc"),
     )
     verdict = "approved and forwarded to NHIPMPL" if decision == "approved" else "not approved"
     remark_txt = f" Remark: {inv.gmc_remark}" if inv.gmc_remark else ""
@@ -722,5 +769,94 @@ async def gmc_review_invoice(
                 f"{inv.transaction_id} approved by GMC MIS Expert and awaits NHIPMPL review.", None,
                 link="/contractor-billing",
             )
+    await db.commit()
+    return _out(await _load(db, inv.id))
+
+
+@router.post("/invoices/{invoice_id}/comment", response_model=InvoiceOut)
+async def comment_invoice(
+    invoice_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.GOVERNMENT, UserRole.CONTRACTOR))],
+    note: Annotated[str | None, Form()] = None,
+    files: list[UploadFile] | None = File(None),
+):
+    """Comment on a bill, optionally with attachments (GMC, NHIPMPL, and the contractor on their own bill)."""
+    inv = await _load(db, invoice_id)
+    if user.role == UserRole.CONTRACTOR and inv.submitted_by_id != user.id and (
+        (inv.contractor_name or "").strip().lower() != (user.full_name or "").strip().lower()
+    ):
+        raise HTTPException(status_code=403, detail="You can comment only on your own bills")
+    text_note = (note or "").strip()
+    saved = await _save_attachments(files, f"invoice_{inv.id}_comment")
+    if not text_note and not saved:
+        raise HTTPException(status_code=400, detail="Write a comment or attach a file")
+    await _add_activity(db, inv, user, "comment", text_note, saved)
+    # Tell the other parties.
+    who = _role_label(user)
+    recipients: set[int] = set()
+    if inv.submitted_by_id and inv.submitted_by_id != user.id:
+        recipients.add(inv.submitted_by_id)
+    roles = []
+    if user.role != UserRole.ADMIN:
+        roles.append(UserRole.ADMIN)
+    if user.role != UserRole.GOVERNMENT and (inv.gmc_review_status or "approved") == "approved":
+        roles.append(UserRole.GOVERNMENT)
+    if roles:
+        for u in (await db.execute(select(User).where(User.role.in_(roles), User.is_active.is_(True)))).scalars():
+            recipients.add(u.id)
+    link = "/contractor-billing" if getattr(inv, "submitted_by_role", None) == "contractor" else "/billing"
+    for uid in recipients:
+        await notify(
+            db, uid, f"Comment on bill {inv.transaction_id}",
+            f"{who} ({user.full_name}): {text_note or 'attached a file'}", None, link=link,
+        )
+    await db.commit()
+    return _out(await _load(db, inv.id))
+
+
+@router.post("/invoices/{invoice_id}/nhipmpl-review", response_model=InvoiceOut)
+async def nhipmpl_review_invoice(
+    invoice_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_roles(UserRole.GOVERNMENT))],
+    status: Annotated[str, Form()],
+    remark: Annotated[str | None, Form()] = None,
+    amount: Annotated[float | None, Form()] = None,
+    files: list[UploadFile] | None = File(None),
+):
+    """NHIPMPL acts on a bill: approve, not approve, or seek clarification (with remark and attachments)."""
+    decision = (status or "").strip().lower()
+    if decision not in {"approved", "not_approved", "clarification"}:
+        raise HTTPException(status_code=400, detail="status must be approved, not_approved or clarification")
+    inv = await _load(db, invoice_id)
+    if (inv.gmc_review_status or "approved") != "approved":
+        raise HTTPException(status_code=400, detail="The GMC MIS Expert has not forwarded this bill yet")
+    note = (remark or "").strip()
+    saved = await _save_attachments(files, f"invoice_{inv.id}_nhipmpl")
+    if decision == "approved":
+        inv.status = InvoiceStatus.APPROVED
+        if amount is not None:
+            inv.recommended_piu_amount = _dec(amount)
+            inv.approved_amount = _dec(amount)
+        elif inv.recommended_piu_amount is None:
+            inv.recommended_piu_amount = inv.recommended_amount or _dec(inv.this_bill_amount or inv.amount)
+        inv.status_detail = "Approved by NHIPMPL"
+    elif decision == "not_approved":
+        inv.status = InvoiceStatus.REJECTED
+        inv.status_detail = "Not approved by NHIPMPL"
+    else:
+        inv.status = InvoiceStatus.CLARIFICATION
+        inv.status_detail = "Clarification sought by NHIPMPL"
+    inv.authority_engineer = inv.authority_engineer or user.full_name
+    await _add_activity(db, inv, user, f"nhipmpl_{decision}", note, saved)
+    verdict = {"approved": "approved", "not_approved": "not approved", "clarification": "needs clarification"}[decision]
+    msg = f"{inv.transaction_id} {verdict} by NHIPMPL ({user.full_name})." + (f" Remark: {note}" if note else "")
+    link = "/contractor-billing" if getattr(inv, "submitted_by_role", None) == "contractor" else "/billing"
+    recipients = {inv.submitted_by_id} if inv.submitted_by_id else set()
+    for u in (await db.execute(select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True)))).scalars():
+        recipients.add(u.id)
+    for uid in recipients:
+        await notify(db, uid, f"NHIPMPL: bill {verdict}", msg, None, link=link)
     await db.commit()
     return _out(await _load(db, inv.id))

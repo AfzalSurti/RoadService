@@ -109,6 +109,18 @@ export const api = {
       body: JSON.stringify({ email, password, mfa_pin: mfaPin || undefined }),
     }),
 
+  /** Emails a reset link (same answer whether or not the email has an account). */
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; detail: string }>("/api/v1/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, newPassword: string) =>
+    request<{ ok: boolean }>("/api/v1/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, new_password: newPassword }),
+    }),
+
   me: (token: string) => request<User>("/api/v1/auth/me", { token }),
   /** Report by month: defects, bills, work done, contractor-wise progress, attendance. */
   monthlyReport: (token: string, month: string, projectId?: number) =>
@@ -657,10 +669,17 @@ export const api = {
   createInvoiceClaim: (token: string, form: FormData) =>
     request<Invoice>("/api/v1/billing/invoices/claim", { method: "POST", token, body: form }),
 
-  gmcReviewInvoice: (token: string, id: number, status: "approved" | "not_approved", remark: string) => {
+  gmcReviewInvoice: (
+    token: string,
+    id: number,
+    status: "approved" | "not_approved",
+    remark: string,
+    files: File[] = []
+  ) => {
     const fd = new FormData();
     fd.append("status", status);
     if (remark) fd.append("remark", remark);
+    files.forEach((f) => fd.append("files", f));
     return request<Invoice>(`/api/v1/billing/invoices/${id}/gmc-review`, {
       method: "POST",
       token,
@@ -728,6 +747,30 @@ export const api = {
   /** GMC Experts: delete a document (all versions). */
   deleteDocument: (token: string, docId: number) =>
     request<{ ok: boolean }>(`/api/v1/documents/${docId}`, { method: "DELETE", token }),
+
+  /** Comment on a bill with optional attachments (GMC, NHIPMPL, own contractor). */
+  commentInvoice: (token: string, id: number, note: string, files: File[] = []) => {
+    const fd = new FormData();
+    if (note) fd.append("note", note);
+    files.forEach((f) => fd.append("files", f));
+    return request<Invoice>(`/api/v1/billing/invoices/${id}/comment`, { method: "POST", token, body: fd });
+  },
+  /** NHIPMPL decision on a bill forwarded by GMC. */
+  nhipmplReviewInvoice: (
+    token: string,
+    id: number,
+    status: "approved" | "not_approved" | "clarification",
+    remark: string,
+    files: File[] = [],
+    amount?: number
+  ) => {
+    const fd = new FormData();
+    fd.append("status", status);
+    if (remark) fd.append("remark", remark);
+    if (amount != null && !Number.isNaN(amount)) fd.append("amount", String(amount));
+    files.forEach((f) => fd.append("files", f));
+    return request<Invoice>(`/api/v1/billing/invoices/${id}/nhipmpl-review`, { method: "POST", token, body: fd });
+  },
 
   uploadDocument: (token: string, form: FormData) =>
     request<PortalDocument>("/api/v1/documents", { method: "POST", token, body: form }),

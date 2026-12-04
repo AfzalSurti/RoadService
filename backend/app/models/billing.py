@@ -90,6 +90,8 @@ class InvoiceActivity(Base):
     actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JSON list of {"path", "name"}: files attached to a comment / review.
+    attachments: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     invoice = relationship("Invoice", back_populates="activities")

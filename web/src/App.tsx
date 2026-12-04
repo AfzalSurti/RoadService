@@ -12,6 +12,7 @@ import { ExecutivePage } from "./pages/ExecutivePage";
 import { IssuesPage } from "./pages/IssuesPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { MapPage } from "./pages/MapPage";
 import { MprPage } from "./pages/MprPage";
 import {
@@ -71,6 +72,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
         element={
           <Protected>

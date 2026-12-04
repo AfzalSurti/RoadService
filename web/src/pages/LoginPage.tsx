@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
+import { api } from "../api";
 import { useAuth } from "../auth";
 import { DeveloperCredit } from "../components/DeveloperCredit";
 import { BrandScene, queueIntro } from "../components/IntroSplash";
@@ -21,7 +22,10 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [mfaPin, setMfaPin] = useState("");
+  const [forgot, setForgot] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotMsg, setForgotMsg] = useState<string | null>(null);
+  const [forgotBusy, setForgotBusy] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<v.FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +55,7 @@ export function LoginPage() {
     // Company intro plays once the portal opens (queued before the token lands).
     queueIntro();
     try {
-      await login(email.trim(), password, mfaPin.trim() || undefined);
+      await login(email.trim(), password);
       navigate("/dashboard");
     } catch (err: unknown) {
       queueIntro(false);
@@ -133,21 +137,57 @@ export function LoginPage() {
               </span>
             ) : null}
           </label>
-          <label>
-            MFA PIN (only if enabled)
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              value={mfaPin}
-              onChange={(e) => setMfaPin(e.target.value)}
-              placeholder="Optional"
-            />
-          </label>
+          <button
+            type="button"
+            className="linkish forgot-link"
+            onClick={() => {
+              setForgot((f) => !f);
+              setForgotEmail(email.trim());
+              setForgotMsg(null);
+            }}
+          >
+            Forgot password?
+          </button>
           <button className="btn" type="submit" disabled={busy}>
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
+        {forgot ? (
+          <form
+            className="forgot-box"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (v.email(forgotEmail)) {
+                setForgotMsg("Enter a valid email address.");
+                return;
+              }
+              setForgotBusy(true);
+              setForgotMsg(null);
+              try {
+                const r = await api.forgotPassword(forgotEmail.trim());
+                setForgotMsg(r.detail);
+              } catch (err: unknown) {
+                setForgotMsg(err instanceof Error ? err.message : "Could not send the reset link");
+              } finally {
+                setForgotBusy(false);
+              }
+            }}
+          >
+            <strong>Reset your password</strong>
+            <span className="muted">We will email you a link to choose a new password.</span>
+            <input
+              type="email"
+              autoComplete="email"
+              placeholder="Your account email"
+              value={forgotEmail}
+              onChange={(e) => setForgotEmail(e.target.value)}
+            />
+            <button className="btn ghost" type="submit" disabled={forgotBusy}>
+              {forgotBusy ? "Sending…" : "Email me a reset link"}
+            </button>
+            {forgotMsg ? <span className="muted">{forgotMsg}</span> : null}
+          </form>
+        ) : null}
       </div>
     </div>
   );

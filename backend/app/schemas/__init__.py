@@ -407,6 +407,9 @@ class InvoiceActivityOut(BaseModel):
     action: str
     note: str | None
     created_at: datetime
+    actor_name: str | None = None
+    actor_role: str | None = None
+    attachments: list[dict] = []
 
 
 class InvoiceCreate(BaseModel):

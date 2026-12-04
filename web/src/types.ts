@@ -209,6 +209,9 @@ export type InvoiceActivity = {
   action: string;
   note: string | null;
   created_at: string;
+  actor_name?: string | null;
+  actor_role?: string | null;
+  attachments?: { path: string; name: string }[];
 };
 
 export type Invoice = {

@@ -2413,3 +2413,26 @@ button.bar-row:hover .bar-label { text-decoration: underline; }
 
 /* Documents: delete action */
 table.data button.linkish.danger { color: #c0392b; }
+
+/* Login: forgot password */
+.login-card .forgot-link { justify-self: end; background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 0.85rem; padding: 0; margin-top: -0.4rem; }
+.forgot-box { display: grid; gap: 0.55rem; margin-top: 1rem; padding: 0.9rem; border: 1px solid var(--line, #d9e1ea); border-radius: 10px; }
+.pw-rules { list-style: none; padding: 0; margin: -0.4rem 0 0; font-size: 0.85rem; color: var(--muted, #6b7785); }
+.pw-rules li.ok { color: #1f8a4c; }
+
+/* Billing: documents, comments and review attachments */
+.invoice-thread { margin-top: 1.25rem; border-top: 1px solid var(--line, #d9e1ea); padding-top: 0.75rem; }
+.invoice-thread h3 { font-size: 0.95rem; margin: 0.75rem 0 0.4rem; }
+.invoice-docs { list-style: none; padding: 0; margin: 0.25rem 0; display: grid; gap: 0.3rem; }
+.invoice-comments { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.55rem; }
+.invoice-comments li { border: 1px solid var(--line, #d9e1ea); border-left-width: 4px; border-radius: 8px; padding: 0.55rem 0.75rem; }
+.invoice-comments li.ic-gmc { border-left-color: #0f6cbd; }
+.invoice-comments li.ic-gov { border-left-color: #1f8a4c; }
+.invoice-comments li.ic-con { border-left-color: #c77700; }
+.ic-head { font-size: 0.85rem; }
+.ic-action { font-size: 0.8rem; color: var(--muted, #6b7785); margin-top: 0.15rem; }
+.ic-note { white-space: pre-wrap; margin-top: 0.3rem; }
+.ic-file { display: block; margin-top: 0.25rem; font-size: 0.85rem; }
+.invoice-comment-form { display: grid; gap: 0.5rem; margin-top: 0.75rem; }
+.invoice-comment-form textarea { width: 100%; }
+.ic-attach { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; }

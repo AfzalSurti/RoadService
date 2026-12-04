@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { InvoiceThread } from "../components/InvoiceThread";
 import { Navigate } from "react-router-dom";
 import { api, mediaUrl } from "../api";
 import { useAuth } from "../auth";
@@ -47,7 +48,9 @@ function nhipmplRecommendedBy(inv: Invoice) {
 export function BillingPage() {
   const { token, role, isReadonly, fullName } = useAuth();
   const canUpload = (role === "admin" || role === "government") && !isReadonly;
-  const canProcess = (role === "admin" || role === "government") && !isReadonly;
+  // NHIPMPL processes GMC bills too (recommend / approve / reject / clarification), as on Contractor Billing.
+  const canProcess = (role === "admin" && !isReadonly) || role === "government";
+  const canComment = (role === "admin" && !isReadonly) || role === "government";
 
   const [allInvoices, setInvoices] = useState<Invoice[]>([]);
   const [allProjects, setProjects] = useState<Project[]>([]);
@@ -806,6 +809,15 @@ export function BillingPage() {
               ) : null}
             </div>
           ) : null}
+          <InvoiceThread
+            invoice={selected}
+            token={token}
+            canComment={canComment}
+            onUpdated={(inv) => {
+              setSelected(inv);
+              void load();
+            }}
+          />
         </section>
       ) : null}
 
