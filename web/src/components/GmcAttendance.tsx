@@ -19,7 +19,6 @@ type AttendanceRow = {
   out_latitude?: number | null;
   out_longitude?: number | null;
   biometric_verified: boolean;
-  notes?: string | null;
   personnel_name?: string | null;
   personnel_code?: string | null;
 };
@@ -32,7 +31,6 @@ type Form = {
   out_time: string;
   in_gps: string;
   out_gps: string;
-  notes: string;
 };
 
 const STATUSES = ["present", "absent", "half_day", "leave", "holiday", "on_tour"];
@@ -67,14 +65,6 @@ function GpsLink({ lat, lng }: { lat?: number | null; lng?: number | null }) {
       {text}
     </a>
   );
-}
-
-/** Notes without the technical punch markers and earlier edit stamps. */
-function noteText(notes?: string | null, keepStamp = true) {
-  return (notes || "")
-    .split(" | ")
-    .filter((p) => p && !/^(selfie|tz|punch)=/.test(p) && (keepStamp || !p.startsWith("Edited by GMC MIS Expert")))
-    .join(" | ");
 }
 
 /**
@@ -131,7 +121,6 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
       out_time: row?.out_time ?? "",
       in_gps: gpsText(row?.latitude, row?.longitude),
       out_gps: gpsText(row?.out_latitude, row?.out_longitude),
-      notes: noteText(row?.notes, false),
     });
   };
 
@@ -159,7 +148,7 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
   const editing = rows.find((r) => r.id === form?.id);
   const marked = new Set(rows.map((r) => r.personnel_code));
   const unmarked = compact ? reps.filter((r) => r.is_active && !marked.has(`USER-${r.id}`)) : [];
-  const columns = canEdit ? 10 : 9;
+  const columns = canEdit ? 9 : 8;
 
   return (
     <section className="panel" id="gmc-attendance">
@@ -221,7 +210,6 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
               <th>Hours</th>
               <th>In GPS</th>
               <th>Out GPS</th>
-              <th>Notes</th>
               {canEdit ? <th></th> : null}
             </tr>
           </thead>
@@ -240,7 +228,6 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
                 <td>
                   <GpsLink lat={r.out_latitude} lng={r.out_longitude} />
                 </td>
-                <td>{noteText(r.notes) || "—"}</td>
                 {canEdit ? (
                   <td>
                     <button className="btn ghost" type="button" onClick={() => openForm(r)}>
@@ -255,7 +242,7 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
                 <td>{showDate(from)}</td>
                 <td>{r.full_name}</td>
                 <td>Not marked</td>
-                <td colSpan={6}>—</td>
+                <td colSpan={5}>—</td>
               </tr>
             ))}
             {!rows.length && !unmarked.length ? (
@@ -330,14 +317,6 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
                 />
               </label>
               <p className="muted span-2">Latitude, longitude. You can copy it from Google Maps and paste it here.</p>
-              <label className="span-2">
-                Note
-                <input
-                  value={form.notes}
-                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                  placeholder="Optional"
-                />
-              </label>
             </div>
             <div className="btn-row">
               <button className="btn" type="submit" disabled={busy}>

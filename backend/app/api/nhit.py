@@ -861,7 +861,7 @@ async def export_attendance_excel(
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([f"Period: {period}", "", "", f"Generated: {_ist_now().strftime('%d-%m-%Y %H:%M')} IST"])
     ws.append([])
-    headers = ["Date", "Day", "Name", "Status", "In (IST)", "Out (IST)", "Hours", "In GPS", "Out GPS", "Selfie", "Notes"]
+    headers = ["Date", "Day", "Name", "Status", "In (IST)", "Out (IST)", "Hours", "In GPS", "Out GPS", "Selfie"]
     ws.append(headers)
     for c in ws[4]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -872,7 +872,6 @@ async def export_attendance_excel(
         d = date.fromisoformat(r["work_date"])
         if r.get("status") == "present":
             present += 1
-        notes = " | ".join(p for p in _note_parts(r.get("notes")) if not p.startswith(_PUNCH_BITS))
         ws.append([
             d.strftime("%d-%m-%Y"),
             d.strftime("%a"),
@@ -884,11 +883,10 @@ async def export_attendance_excel(
             f"{r['latitude']}, {r['longitude']}" if r.get("latitude") is not None else "",
             f"{r['out_latitude']}, {r['out_longitude']}" if r.get("out_latitude") is not None else "",
             "Yes" if r.get("biometric_verified") else "No",
-            _xl_text(notes),
         ])
     ws.append([])
     ws.append(["Total rows", len(rows), "", "Present", present])
-    for col, w in zip("ABCDEFGHIJK", (12, 6, 28, 12, 10, 10, 8, 24, 24, 8, 50)):
+    for col, w in zip("ABCDEFGHIJ", (12, 6, 28, 12, 10, 10, 8, 24, 24, 8)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A5"
     buf = BytesIO()
