@@ -2,7 +2,7 @@
   "expo": {
     "name": "Invit",
     "slug": "invit",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "orientation": "portrait",
     "scheme": "invit",
     "userInterfaceStyle": "light",

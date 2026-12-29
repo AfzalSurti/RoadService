@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { GmcAttendance } from "../components/GmcAttendance";
 import { formatLabel } from "../components/StatusBadge";
 import { roleLabel } from "../lib/roles";
 
@@ -391,8 +392,8 @@ export function AttendancePage() {
       {error ? <div className="error">{error}</div> : null}
       <p className="muted">
         Linked to the mobile attendance punch (same database) — GMC representatives (surveyors) and
-        contractors punch in/out from the app and the rows land here. NHIPMPL and GMC MIS Expert can
-        view punches; GMC MIS Expert can download PDF.
+        contractors punch in/out from the app and the rows land here. The GMC MIS Expert can add and edit
+        GMC representative attendance; NHIPMPL can view it, and both can download Excel.
       </p>
       {summary ? (
         <section className="stat-grid">
@@ -410,6 +411,8 @@ export function AttendancePage() {
           </article>
         </section>
       ) : null}
+
+      <GmcAttendance />
 
       {false ? (
         <section className="panel">
@@ -469,7 +472,7 @@ export function AttendancePage() {
 
       <section className="panel">
         <div className="panel-head-row">
-          <h2>Attendance (GPS / biometric flags)</h2>
+          <h2>All punches (GPS / biometric flags)</h2>
           {role === "admin" ? (
             <button
               className="btn"

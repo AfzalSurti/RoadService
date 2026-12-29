@@ -1,7 +1,8 @@
 import { Stack, router, useFocusEffect } from "expo-router";
+import * as FileSystem from "expo-file-system";
 import * as Location from "expo-location";
 import React, { useCallback, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { CameraCapture, type CapturedPhoto } from "../components/CameraCapture";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -17,7 +18,7 @@ type TodayStatus = {
 };
 
 export default function AttendanceScreen() {
-  const { token } = useAuth();
+  const { token, role } = useAuth();
   const { colors } = useTheme();
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +95,43 @@ export default function AttendanceScreen() {
     }
   };
 
+  const downloadExcel = async (monthsBack: 0 | 1) => {
+    if (!token) return;
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      const now = new Date();
+      const iso = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const from = iso(new Date(now.getFullYear(), now.getMonth() - monthsBack, 1));
+      const to = monthsBack ? iso(new Date(now.getFullYear(), now.getMonth(), 0)) : iso(now);
+      const file = await api.attendanceExcel(token, from, to);
+      if (Platform.OS === "android") {
+        const saf = FileSystem.StorageAccessFramework;
+        const perm = await saf.requestDirectoryPermissionsAsync();
+        if (!perm.granted) {
+          setError("Choose a folder to save the Excel file.");
+          return;
+        }
+        const target = await saf.createFileAsync(
+          perm.directoryUri,
+          file.name,
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+        const data = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+        await FileSystem.writeAsStringAsync(target, data, { encoding: FileSystem.EncodingType.Base64 });
+        setMsg(`Saved ${file.name} in the folder you chose.`);
+      } else {
+        await Share.share({ url: file.uri });
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Excel download failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <View style={[styles.page, { backgroundColor: colors.bg }]}>
       <Stack.Screen options={{ title: "Attendance" }} />
@@ -138,6 +176,21 @@ export default function AttendanceScreen() {
               : "Punch out (selfie + GPS)"}
         </Text>
       </Pressable>
+      {role === "surveyor" ? (
+        <>
+          <Text style={[styles.hint, { color: colors.muted, marginTop: 12 }]}>Download my attendance (Excel)</Text>
+          {([0, 1] as const).map((m) => (
+            <Pressable
+              key={m}
+              style={[styles.primary, { borderWidth: 1, borderColor: colors.primary }, busy && styles.disabled]}
+              onPress={() => void downloadExcel(m)}
+              disabled={busy}
+            >
+              <Text style={[styles.primaryText, { color: colors.primary }]}>{m ? "Last month" : "This month"}</Text>
+            </Pressable>
+          ))}
+        </>
+      ) : null}
       <Pressable style={styles.link} onPress={() => router.back()}>
         <Text style={{ color: colors.primary }}>Back</Text>
       </Pressable>

@@ -551,13 +551,39 @@ async def create_personnel(
     return _orm_dict(row)
 
 
-@router.get("/attendance")
-async def list_attendance(
-    db: Annotated[AsyncSession, Depends(get_db)],
-    user: Annotated[User, Depends(require_roles(UserRole.GOVERNMENT, UserRole.CONTRACTOR, UserRole.SURVEYOR, UserRole.ADMIN))],
+async def _attendance_rows(
+    db: AsyncSession,
+    user: User,
+    *,
     project_id: int | None = None,
-):
-    stmt = select(AttendanceRecord).order_by(AttendanceRecord.id.desc()).limit(200)
+    date_from: date | None = None,
+    date_to: date | None = None,
+    gmc_only: bool = False,
+    user_id: int | None = None,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    """Attendance rows with person details. Admin / NHIPMPL see everyone; others only themselves."""
+    stmt = (
+        select(AttendanceRecord)
+        .order_by(AttendanceRecord.work_date.desc(), AttendanceRecord.id.desc())
+        .limit(limit)
+    )
+    if date_from is not None:
+        stmt = stmt.where(AttendanceRecord.work_date >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(AttendanceRecord.work_date <= date_to)
+    if gmc_only:
+        stmt = stmt.where(
+            AttendanceRecord.personnel_id.in_(
+                select(Personnel.id).where(Personnel.designation == UserRole.SURVEYOR.value)
+            )
+        )
+    if user_id is not None:
+        stmt = stmt.where(
+            AttendanceRecord.personnel_id.in_(
+                select(Personnel.id).where(Personnel.employee_code == f"USER-{user_id}")
+            )
+        )
     if project_id is not None:
         pids = (
             await db.execute(select(Personnel.id).where(Personnel.project_id == project_id))
@@ -591,6 +617,265 @@ async def list_attendance(
         row["personnel_code"] = person.employee_code if person else None
         out.append(row)
     return out
+
+
+@router.get("/attendance")
+async def list_attendance(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_roles(UserRole.GOVERNMENT, UserRole.CONTRACTOR, UserRole.SURVEYOR, UserRole.ADMIN))],
+    project_id: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    gmc_only: bool = False,
+    user_id: int | None = None,
+):
+    ranged = date_from is not None or date_to is not None
+    return await _attendance_rows(
+        db, user, project_id=project_id, date_from=date_from, date_to=date_to,
+        gmc_only=gmc_only, user_id=user_id, limit=5000 if ranged else 200,
+    )
+
+
+@router.get("/attendance/gmc-representatives")
+async def gmc_representatives(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.GOVERNMENT))],
+):
+    """GMC representative (surveyor) accounts, for the attendance filter and add form."""
+    rows = (
+        await db.execute(
+            select(User).where(User.role == UserRole.SURVEYOR).order_by(User.full_name)
+        )
+    ).scalars().all()
+    return [{"id": u.id, "full_name": u.full_name, "email": u.email, "is_active": u.is_active} for u in rows]
+
+
+def _hours(in_time: str | None, out_time: str | None) -> float | None:
+    if not in_time or not out_time:
+        return None
+    try:
+        ih, im = map(int, in_time.split(":")[:2])
+        oh, om = map(int, out_time.split(":")[:2])
+    except ValueError:
+        return None
+    return round(max(0, (oh * 60 + om - ih * 60 - im) / 60), 2)
+
+
+def _clean_time(v: str | None) -> str | None:
+    v = (v or "").strip()
+    if not v:
+        return None
+    try:
+        h, m = map(int, v.split(":")[:2])
+    except ValueError:
+        raise HTTPException(400, f"Time must be HH:MM, got {v!r}")
+    if not (0 <= h < 24 and 0 <= m < 60):
+        raise HTTPException(400, f"Time must be HH:MM, got {v!r}")
+    return f"{h:02d}:{m:02d}"
+
+
+_ATT_STATUSES = {"present", "absent", "leave", "half_day", "holiday", "on_tour"}
+_PUNCH_BITS = ("selfie=", "tz=", "punch=")
+_EDIT_STAMP = "Edited by GMC MIS Expert"
+
+
+def _note_parts(notes: str | None) -> list[str]:
+    return [p.strip() for p in (notes or "").split(" | ") if p.strip()]
+
+
+def _xl_text(v: str) -> str:
+    """Text that starts like a formula must stay text in Excel."""
+    return f"'{v}" if v[:1] in ("=", "+", "-", "@") else v
+
+
+class GmcAttendanceIn(BaseModel):
+    user_id: int
+    work_date: date
+    status: str = "present"
+    in_time: str | None = None
+    out_time: str | None = None
+    notes: str | None = None
+
+
+class AttendanceEdit(BaseModel):
+    work_date: date | None = None
+    status: str | None = None
+    in_time: str | None = None
+    out_time: str | None = None
+    notes: str | None = None
+
+
+@router.post("/attendance/gmc", status_code=201)
+async def add_gmc_attendance(
+    body: GmcAttendanceIn,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
+):
+    """GMC MIS Expert adds a day's attendance for a GMC representative."""
+    rep = (await db.execute(select(User).where(User.id == body.user_id))).scalar_one_or_none()
+    if not rep or rep.role != UserRole.SURVEYOR:
+        raise HTTPException(404, "GMC representative not found")
+    status_value = (body.status or "present").strip().lower()
+    if status_value not in _ATT_STATUSES:
+        raise HTTPException(400, "Unknown attendance status")
+    code = f"USER-{rep.id}"
+    person = (await db.execute(select(Personnel).where(Personnel.employee_code == code))).scalar_one_or_none()
+    if not person:
+        person = Personnel(
+            employee_code=code,
+            full_name=rep.full_name,
+            designation=UserRole.SURVEYOR.value,
+            employer="GMC",
+            is_active=True,
+        )
+        db.add(person)
+        await db.flush()
+    existing = (
+        await db.execute(
+            select(AttendanceRecord).where(
+                AttendanceRecord.personnel_id == person.id, AttendanceRecord.work_date == body.work_date
+            )
+        )
+    ).scalars().first()
+    if existing:
+        raise HTTPException(400, f"{rep.full_name} already has attendance on {body.work_date.isoformat()}; edit that row instead")
+    in_t, out_t = _clean_time(body.in_time), _clean_time(body.out_time)
+    row = AttendanceRecord(
+        personnel_id=person.id,
+        work_date=body.work_date,
+        status=status_value,
+        in_time=in_t,
+        out_time=out_t,
+        working_hours=_hours(in_t, out_t),
+        biometric_verified=False,
+        shift_name="General",
+        notes=" | ".join(x for x in [f"Added by GMC MIS Expert ({user.full_name})", (body.notes or "").strip()] if x),
+    )
+    db.add(row)
+    await write_audit(db, actor_id=user.id, action="attendance_add", entity_type="attendance", entity_id=str(person.id))
+    await db.commit()
+    await db.refresh(row)
+    return _orm_dict(row)
+
+
+@router.put("/attendance/{record_id}")
+async def edit_attendance(
+    record_id: int,
+    body: AttendanceEdit,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
+):
+    """GMC MIS Expert corrects an attendance row (date, status, in / out time, note)."""
+    row = (await db.execute(select(AttendanceRecord).where(AttendanceRecord.id == record_id))).scalar_one_or_none()
+    if not row:
+        raise HTTPException(404, "Attendance record not found")
+    data = body.model_dump(exclude_unset=True)
+    if "status" in data and data["status"] is not None:
+        s = data["status"].strip().lower()
+        if s not in _ATT_STATUSES:
+            raise HTTPException(400, "Unknown attendance status")
+        row.status = s
+    if data.get("work_date") is not None and data["work_date"] != row.work_date:
+        clash = (
+            await db.execute(
+                select(AttendanceRecord.id).where(
+                    AttendanceRecord.personnel_id == row.personnel_id,
+                    AttendanceRecord.work_date == data["work_date"],
+                    AttendanceRecord.id != row.id,
+                )
+            )
+        ).first()
+        if clash:
+            raise HTTPException(400, "This person already has attendance on that date")
+        row.work_date = data["work_date"]
+    if "in_time" in data:
+        row.in_time = _clean_time(data["in_time"])
+    if "out_time" in data:
+        row.out_time = _clean_time(data["out_time"])
+    row.working_hours = _hours(row.in_time, row.out_time)
+    # Keep the original punch evidence (selfie reference) and show who corrected the row.
+    old = _note_parts(row.notes)
+    evidence = [p for p in old if p.startswith(_PUNCH_BITS)]
+    visible = _note_parts(data["notes"]) if "notes" in data else old
+    visible = [p for p in visible if not p.startswith((*_PUNCH_BITS, _EDIT_STAMP))]
+    stamp = f"{_EDIT_STAMP} ({user.full_name}) {_ist_now().strftime('%d-%m-%Y %H:%M')}"
+    row.notes = " | ".join([*visible, *evidence, stamp])
+    await write_audit(db, actor_id=user.id, action="attendance_edit", entity_type="attendance", entity_id=str(row.id))
+    await db.commit()
+    await db.refresh(row)
+    return _orm_dict(row)
+
+
+@router.get("/attendance/export.xlsx")
+async def export_attendance_excel(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.GOVERNMENT, UserRole.SURVEYOR))],
+    date_from: date | None = None,
+    date_to: date | None = None,
+    gmc_only: bool = True,
+    user_id: int | None = None,
+):
+    """Excel of GMC representative attendance. A GMC representative gets only their own rows."""
+    from io import BytesIO
+
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    if user.role == UserRole.SURVEYOR:
+        user_id = user.id
+    rows = await _attendance_rows(
+        db, user, date_from=date_from, date_to=date_to, gmc_only=gmc_only, user_id=user_id, limit=20000
+    )
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Attendance"
+    period = (
+        f"{date_from.strftime('%d-%m-%Y') if date_from else 'start'} to "
+        f"{date_to.strftime('%d-%m-%Y') if date_to else 'today'}"
+    )
+    ws.append(["GMC representative attendance register"])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append([f"Period: {period}", "", "", f"Generated: {_ist_now().strftime('%d-%m-%Y %H:%M')} IST"])
+    ws.append([])
+    headers = ["Date", "Day", "Name", "Status", "In (IST)", "Out (IST)", "Hours", "GPS", "Selfie", "Notes"]
+    ws.append(headers)
+    for c in ws[4]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="0B2A43")
+        c.alignment = Alignment(vertical="center")
+    present = 0
+    for r in sorted(rows, key=lambda x: (x["work_date"], x.get("personnel_name") or "")):
+        d = date.fromisoformat(r["work_date"])
+        if r.get("status") == "present":
+            present += 1
+        notes = " | ".join(p for p in _note_parts(r.get("notes")) if not p.startswith(_PUNCH_BITS))
+        ws.append([
+            d.strftime("%d-%m-%Y"),
+            d.strftime("%a"),
+            _xl_text(r.get("personnel_name") or f"#{r['personnel_id']}"),
+            (r.get("status") or "").replace("_", " ").title(),
+            r.get("in_time") or "",
+            r.get("out_time") or "",
+            r.get("working_hours") if r.get("working_hours") is not None else "",
+            f"{r['latitude']}, {r['longitude']}" if r.get("latitude") is not None else "",
+            "Yes" if r.get("biometric_verified") else "No",
+            _xl_text(notes),
+        ])
+    ws.append([])
+    ws.append(["Total rows", len(rows), "", "Present", present])
+    for col, w in zip("ABCDEFGHIJ", (12, 6, 28, 12, 10, 10, 8, 24, 8, 50)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A5"
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"gmc_attendance_{(date_from or _ist_today()).isoformat()}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 @router.post("/attendance/punch", status_code=201)

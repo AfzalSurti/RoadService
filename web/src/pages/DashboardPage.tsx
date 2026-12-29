@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { GmcAttendance } from "../components/GmcAttendance";
 import { PackageWorks } from "../components/PackageWorks";
 import {
   projectImageUrl,
@@ -383,6 +384,8 @@ export function DashboardPage() {
           </div>
         ) : null}
       </section>
+
+      {canSeePackagePages ? <GmcAttendance compact /> : null}
 
       {!selected ? (
         <p className="muted">Click a project row above to see that package’s dashboard.</p>

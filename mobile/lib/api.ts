@@ -1,3 +1,5 @@
+import * as FileSystem from "expo-file-system";
+
 const API_URL = (
   process.env.EXPO_PUBLIC_API_URL ||
   "https://invit.geoapp.in"
@@ -273,6 +275,17 @@ export const api = {
       `/api/v1/nhit/attendance/punch${q ? `?${q}` : ""}`,
       { method: "POST", token }
     );
+  },
+  /** The signed-in GMC representative's own attendance as an Excel file, saved to the app cache. */
+  attendanceExcel: async (token: string, dateFrom: string, dateTo: string) => {
+    const name = `GMC_attendance_${dateFrom}_to_${dateTo}.xlsx`;
+    const res = await FileSystem.downloadAsync(
+      `${API_URL}/api/v1/nhit/attendance/export.xlsx?date_from=${dateFrom}&date_to=${dateTo}`,
+      `${FileSystem.cacheDirectory}${name}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (res.status !== 200) throw new Error("Excel download failed");
+    return { uri: res.uri, name };
   },
   attendanceToday: (token: string) =>
     request<{
