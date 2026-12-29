@@ -694,6 +694,10 @@ class GmcAttendanceIn(BaseModel):
     status: str = "present"
     in_time: str | None = None
     out_time: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    out_latitude: float | None = Field(default=None, ge=-90, le=90)
+    out_longitude: float | None = Field(default=None, ge=-180, le=180)
     notes: str | None = None
 
 
@@ -702,7 +706,17 @@ class AttendanceEdit(BaseModel):
     status: str | None = None
     in_time: str | None = None
     out_time: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    out_latitude: float | None = Field(default=None, ge=-90, le=90)
+    out_longitude: float | None = Field(default=None, ge=-180, le=180)
     notes: str | None = None
+
+
+def _check_gps(row: AttendanceRecord) -> None:
+    for lat, lng in ((row.latitude, row.longitude), (row.out_latitude, row.out_longitude)):
+        if (lat is None) != (lng is None):
+            raise HTTPException(400, "GPS location needs both latitude and longitude")
 
 
 @router.post("/attendance/gmc", status_code=201)
@@ -747,10 +761,15 @@ async def add_gmc_attendance(
         in_time=in_t,
         out_time=out_t,
         working_hours=_hours(in_t, out_t),
+        latitude=body.latitude,
+        longitude=body.longitude,
+        out_latitude=body.out_latitude,
+        out_longitude=body.out_longitude,
         biometric_verified=False,
         shift_name="General",
         notes=" | ".join(x for x in [f"Added by GMC MIS Expert ({user.full_name})", (body.notes or "").strip()] if x),
     )
+    _check_gps(row)
     db.add(row)
     await write_audit(db, actor_id=user.id, action="attendance_add", entity_type="attendance", entity_id=str(person.id))
     await db.commit()
@@ -793,6 +812,10 @@ async def edit_attendance(
     if "out_time" in data:
         row.out_time = _clean_time(data["out_time"])
     row.working_hours = _hours(row.in_time, row.out_time)
+    for field in ("latitude", "longitude", "out_latitude", "out_longitude"):
+        if field in data:
+            setattr(row, field, data[field])
+    _check_gps(row)
     # Keep the original punch evidence (selfie reference) and show who corrected the row.
     old = _note_parts(row.notes)
     evidence = [p for p in old if p.startswith(_PUNCH_BITS)]
@@ -838,7 +861,7 @@ async def export_attendance_excel(
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([f"Period: {period}", "", "", f"Generated: {_ist_now().strftime('%d-%m-%Y %H:%M')} IST"])
     ws.append([])
-    headers = ["Date", "Day", "Name", "Status", "In (IST)", "Out (IST)", "Hours", "GPS", "Selfie", "Notes"]
+    headers = ["Date", "Day", "Name", "Status", "In (IST)", "Out (IST)", "Hours", "In GPS", "Out GPS", "Selfie", "Notes"]
     ws.append(headers)
     for c in ws[4]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -859,12 +882,13 @@ async def export_attendance_excel(
             r.get("out_time") or "",
             r.get("working_hours") if r.get("working_hours") is not None else "",
             f"{r['latitude']}, {r['longitude']}" if r.get("latitude") is not None else "",
+            f"{r['out_latitude']}, {r['out_longitude']}" if r.get("out_latitude") is not None else "",
             "Yes" if r.get("biometric_verified") else "No",
             _xl_text(notes),
         ])
     ws.append([])
     ws.append(["Total rows", len(rows), "", "Present", present])
-    for col, w in zip("ABCDEFGHIJ", (12, 6, 28, 12, 10, 10, 8, 24, 8, 50)):
+    for col, w in zip("ABCDEFGHIJK", (12, 6, 28, 12, 10, 10, 8, 24, 24, 8, 50)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A5"
     buf = BytesIO()
@@ -953,9 +977,9 @@ async def punch_attendance(
             raise HTTPException(status_code=400, detail="Already punched out today")
         existing.out_time = time_str
         if latitude is not None:
-            existing.latitude = latitude
+            existing.out_latitude = latitude
         if longitude is not None:
-            existing.longitude = longitude
+            existing.out_longitude = longitude
         existing.notes = " | ".join(note_bits)
         existing.biometric_verified = existing.biometric_verified or bool(selfie_note)
         try:

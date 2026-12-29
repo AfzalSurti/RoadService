@@ -97,6 +97,23 @@ INVENTORY_DDL = (
 
 
 # alembic 031: vendor bills on quantity entries.
+# Punch out used to overwrite the punch-in GPS. When the out columns are first created,
+# move those points to them. The lock keeps two starting workers from racing.
+ATTENDANCE_OUT_GPS_DDL = """
+DO $$
+BEGIN
+  LOCK TABLE attendance_records IN ACCESS EXCLUSIVE MODE;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                 AND table_name = 'attendance_records' AND column_name = 'out_latitude') THEN
+    ALTER TABLE attendance_records ADD COLUMN out_latitude DOUBLE PRECISION,
+                                   ADD COLUMN out_longitude DOUBLE PRECISION;
+    UPDATE attendance_records
+       SET out_latitude = latitude, out_longitude = longitude, latitude = NULL, longitude = NULL
+     WHERE notes LIKE '%punch=out%' AND latitude IS NOT NULL;
+  END IF;
+END $$
+"""
+
 BILL_COLUMNS_DDL = (
     "ALTER TABLE quantity_entries ADD COLUMN IF NOT EXISTS vendor_id INTEGER REFERENCES vendors(id) ON DELETE SET NULL",
     "ALTER TABLE quantity_entries ADD COLUMN IF NOT EXISTS bill_no VARCHAR(64)",
@@ -489,6 +506,7 @@ async def ensure_schema() -> None:
                 )
             )
             await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_rate_items_vendor_id ON rate_items (vendor_id)"))
+            await conn.execute(text(ATTENDANCE_OUT_GPS_DDL))
             for stmt in BILL_COLUMNS_DDL:
                 await conn.execute(text(stmt))
             for stmt, params in party_statements():

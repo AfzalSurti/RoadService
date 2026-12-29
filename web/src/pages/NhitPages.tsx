@@ -8,6 +8,10 @@ import { roleLabel } from "../lib/roles";
 
 type Row = Record<string, unknown>;
 
+function gpsText(lat: unknown, lng: unknown) {
+  return lat != null && lng != null ? `${lat}, ${lng}` : "—";
+}
+
 function money(n: number) {
   return n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 }
@@ -483,7 +487,7 @@ export function AttendancePage() {
                     const who = a.personnel_name
                       ? `${String(a.personnel_name)}${a.personnel_designation ? ` (${roleLabel(String(a.personnel_designation))})` : ""}`
                       : `#${String(a.personnel_id)}`;
-                    return `<tr><td>${String(a.work_date)}</td><td>${who}</td><td>${String(a.status)}</td><td>${String(a.in_time || "—")} / ${String(a.out_time || "—")}</td><td>${a.latitude != null ? `${a.latitude}, ${a.longitude}` : "—"}</td><td>${a.biometric_verified ? "Yes" : "No"}</td></tr>`;
+                    return `<tr><td>${String(a.work_date)}</td><td>${who}</td><td>${String(a.status)}</td><td>${String(a.in_time || "—")} / ${String(a.out_time || "—")}</td><td>${gpsText(a.latitude, a.longitude)} / ${gpsText(a.out_latitude, a.out_longitude)}</td><td>${a.biometric_verified ? "Yes" : "No"}</td></tr>`;
                   })
                   .join("");
                 const w = window.open("", "_blank");
@@ -493,7 +497,7 @@ export function AttendancePage() {
                   </head><body>
                   <h1>Attendance Register — GMC MIS Expert</h1>
                   <p>Generated ${new Date().toLocaleString()}</p>
-                  <table><thead><tr><th>Date</th><th>Person</th><th>Status</th><th>In/Out</th><th>GPS</th><th>Selfie/Bio</th></tr></thead>
+                  <table><thead><tr><th>Date</th><th>Person</th><th>Status</th><th>In/Out</th><th>GPS in / out</th><th>Selfie/Bio</th></tr></thead>
                   <tbody>${rows || "<tr><td colspan=6>No records</td></tr>"}</tbody></table>
                   <script>window.onload=()=>{window.print()}</script>
                   </body></html>`);
@@ -511,7 +515,7 @@ export function AttendancePage() {
               <th>Person</th>
               <th>Status</th>
               <th>In/Out</th>
-              <th>GPS</th>
+              <th>GPS in / out</th>
               <th>Bio</th>
             </tr>
           </thead>
@@ -530,7 +534,7 @@ export function AttendancePage() {
                   {String(a.in_time || "—")} / {String(a.out_time || "—")}
                 </td>
                 <td>
-                  {a.latitude != null ? `${a.latitude}, ${a.longitude}` : "—"}
+                  {gpsText(a.latitude, a.longitude)} / {gpsText(a.out_latitude, a.out_longitude)}
                 </td>
                 <td>{a.biometric_verified ? "Yes" : "No"}</td>
               </tr>

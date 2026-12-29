@@ -16,6 +16,8 @@ type AttendanceRow = {
   working_hours?: number | null;
   latitude?: number | null;
   longitude?: number | null;
+  out_latitude?: number | null;
+  out_longitude?: number | null;
   biometric_verified: boolean;
   notes?: string | null;
   personnel_name?: string | null;
@@ -28,6 +30,8 @@ type Form = {
   status: string;
   in_time: string;
   out_time: string;
+  in_gps: string;
+  out_gps: string;
   notes: string;
 };
 
@@ -39,6 +43,31 @@ function isoDay(d: Date) {
 const today = () => isoDay(new Date());
 const monthStart = () => `${today().slice(0, 7)}-01`;
 const showDate = (iso: string) => iso.split("-").reverse().join("-");
+
+const gpsText = (lat?: number | null, lng?: number | null) => (lat != null && lng != null ? `${lat}, ${lng}` : "");
+
+/** "23.0225, 72.5714" (as copied from Google Maps) to numbers; blank clears the location. */
+function parseGps(value: string, label: string): [number | null, number | null] {
+  const v = value.trim().replace(/^\(|\)$/g, "");
+  if (!v) return [null, null];
+  const m = v.match(/^(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)$/);
+  const lat = Number(m?.[1]);
+  const lng = Number(m?.[2]);
+  if (!m || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new Error(`${label}: enter latitude, longitude. Example: 23.0225, 72.5714`);
+  }
+  return [lat, lng];
+}
+
+function GpsLink({ lat, lng }: { lat?: number | null; lng?: number | null }) {
+  const text = gpsText(lat, lng);
+  if (!text) return <>—</>;
+  return (
+    <a href={`https://www.google.com/maps?q=${lat},${lng}`} target="_blank" rel="noreferrer">
+      {text}
+    </a>
+  );
+}
 
 /** Notes without the technical punch markers and earlier edit stamps. */
 function noteText(notes?: string | null, keepStamp = true) {
@@ -100,6 +129,8 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
       status: row?.status ?? "present",
       in_time: row?.in_time ?? "",
       out_time: row?.out_time ?? "",
+      in_gps: gpsText(row?.latitude, row?.longitude),
+      out_gps: gpsText(row?.out_latitude, row?.out_longitude),
       notes: noteText(row?.notes, false),
     });
   };
@@ -109,8 +140,11 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
     if (!token || !form || busy) return;
     setBusy(true);
     setFormError(null);
-    const { id, user_id, ...body } = form;
+    const { id, user_id, in_gps, out_gps, ...rest } = form;
     try {
+      const [latitude, longitude] = parseGps(in_gps, "In GPS location");
+      const [out_latitude, out_longitude] = parseGps(out_gps, "Out GPS location");
+      const body = { ...rest, latitude, longitude, out_latitude, out_longitude };
       if (id != null) await api.nhitPut(token, `/attendance/${id}`, body);
       else await api.nhitPost(token, "/attendance/gmc", { ...body, user_id: Number(user_id) });
       setForm(null);
@@ -125,7 +159,7 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
   const editing = rows.find((r) => r.id === form?.id);
   const marked = new Set(rows.map((r) => r.personnel_code));
   const unmarked = compact ? reps.filter((r) => r.is_active && !marked.has(`USER-${r.id}`)) : [];
-  const columns = canEdit ? 9 : 8;
+  const columns = canEdit ? 10 : 9;
 
   return (
     <section className="panel" id="gmc-attendance">
@@ -185,7 +219,8 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
               <th>In</th>
               <th>Out</th>
               <th>Hours</th>
-              <th>GPS</th>
+              <th>In GPS</th>
+              <th>Out GPS</th>
               <th>Notes</th>
               {canEdit ? <th></th> : null}
             </tr>
@@ -199,7 +234,12 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
                 <td>{r.in_time || "—"}</td>
                 <td>{r.out_time || "—"}</td>
                 <td>{r.working_hours != null ? r.working_hours.toFixed(2) : "—"}</td>
-                <td>{r.latitude != null ? `${r.latitude}, ${r.longitude}` : "—"}</td>
+                <td>
+                  <GpsLink lat={r.latitude} lng={r.longitude} />
+                </td>
+                <td>
+                  <GpsLink lat={r.out_latitude} lng={r.out_longitude} />
+                </td>
                 <td>{noteText(r.notes) || "—"}</td>
                 {canEdit ? (
                   <td>
@@ -215,7 +255,7 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
                 <td>{showDate(from)}</td>
                 <td>{r.full_name}</td>
                 <td>Not marked</td>
-                <td colSpan={5}>—</td>
+                <td colSpan={6}>—</td>
               </tr>
             ))}
             {!rows.length && !unmarked.length ? (
@@ -273,6 +313,23 @@ export function GmcAttendance({ compact = false }: { compact?: boolean }) {
                 Out time (IST)
                 <input type="time" value={form.out_time} onChange={(e) => setForm({ ...form, out_time: e.target.value })} />
               </label>
+              <label>
+                In GPS location
+                <input
+                  value={form.in_gps}
+                  onChange={(e) => setForm({ ...form, in_gps: e.target.value })}
+                  placeholder="23.0225, 72.5714"
+                />
+              </label>
+              <label>
+                Out GPS location
+                <input
+                  value={form.out_gps}
+                  onChange={(e) => setForm({ ...form, out_gps: e.target.value })}
+                  placeholder="23.0225, 72.5714"
+                />
+              </label>
+              <p className="muted span-2">Latitude, longitude. You can copy it from Google Maps and paste it here.</p>
               <label className="span-2">
                 Note
                 <input

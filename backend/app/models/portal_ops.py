@@ -103,6 +103,9 @@ class AttendanceRecord(Base):
     working_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # latitude / longitude = punch in; out_* = punch out
+    out_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    out_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     biometric_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     shift_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
